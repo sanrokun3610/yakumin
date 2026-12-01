@@ -275,3 +275,38 @@ window.SanroBoot = (function() {
 
   return { init: init, $: $, esc: esc, toast: toast, close: close, apiGet: apiGet, apiPost: apiPost, getApp: function(){ return APP; } };
 })();
+
+
+// One pending intent in RAM only. No food contents are persisted in browser storage.
+function createManualSaveFlow() {
+  var active=null;
+  return function(url,body) {
+    if(active) return Promise.reject(new Error('save_in_progress'));
+    var uuid=crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,function(c){return (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16);});
+    var frozen=JSON.parse(JSON.stringify(body));frozen.requestId='ms1:'+Date.now()+':'+uuid;
+    var controls=Array.prototype.map.call(document.querySelectorAll('input,select,textarea,button'),function(el){var prior=el.disabled;el.disabled=true;return {el:el,disabled:prior};});
+    var box=document.createElement('div');box.setAttribute('role','status');box.setAttribute('aria-live','polite');box.id='manual-save-status';
+    box.style.cssText='position:fixed;bottom:20px;left:5%;width:90%;box-sizing:border-box;background:#fff8e7;border:2px solid #9a4d13;padding:20px;border-radius:12px;z-index:11000;font-size:18px;color:#422006';
+    var label=document.createElement('div'),retry=document.createElement('button');box.appendChild(label);box.appendChild(retry);retry.textContent='同じ記録の保存結果を確認';retry.style.cssText='margin-top:12px;padding:12px;font-size:18px;width:100%';var view=document.createElement('a');view.href=url.indexOf('page=home_meals_add')>=0?'https://liff.line.me/2009608282-1EPIatV3':'https://liff.line.me/2009608282-t5sF6Kl3';view.textContent=url.indexOf('page=home_meals_add')>=0?'設定の自炊メニューを開いて確認':'記録一覧を開いて確認';view.style.cssText='display:block;margin-top:12px;padding:10px;color:#78350f;text-decoration:underline';view.hidden=true;box.appendChild(view);document.body.appendChild(box);
+    return new Promise(function(resolve) {
+      active={body:frozen};
+      function finish(data) { controls.forEach(function(c){if(c.el.isConnected!==false)c.el.disabled=c.disabled;});box.remove();active=null;resolve(data); }
+      function attempt() {
+        retry.hidden=true;retry.disabled=true;label.textContent='保存中… 入力内容を保持しています。';
+        var controller=new AbortController(),timer;
+        var deadline=new Promise(function(_,reject){timer=setTimeout(function(){controller.abort();reject(new Error('timeout'));},45000);});
+        var send=fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(frozen),redirect:'follow',signal:controller.signal}).then(function(r){if(!r.ok)throw new Error('http');return r.json();});
+        Promise.race([send,deadline]).then(function(data){
+          if(data && data.ok===true) {finish(data);return;}
+          var err=data && data.error;
+          if(['save_unconfirmed','busy'].indexOf(err)>=0 || !err) throw new Error('unknown');
+          if(['request_expired','request_conflict'].indexOf(err)>=0){view.hidden=false;label.textContent='保存結果を確定できません。記録一覧で確認してください。同じ内容を新しく保存し直さないでください。';return;}
+          finish(data);
+        }).catch(function(){view.hidden=false;label.textContent='保存結果を確認できません。入力は保持しています。画面を閉じず、下のボタンで同じ記録を確認してください。';retry.hidden=false;retry.disabled=false;}).finally(function(){clearTimeout(timer);});
+      }
+      retry.addEventListener('click',attempt);attempt();
+    });
+  };
+}
+
+window.SanroManualSave=createManualSaveFlow();

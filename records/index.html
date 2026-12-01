@@ -11,7 +11,7 @@
 <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@3/dist/chartjs-plugin-annotation.min.js"></script>
 <script>
 // LIFF内ブラウザ強キャッシュ対策: バージョン違いで強制リロード
-(function(){var V='v3.31.10';try{var s=localStorage.getItem('records_version');if(s&&s!==V){localStorage.setItem('records_version',V);location.replace(location.pathname+'?v='+V+'&t='+Date.now());return;}localStorage.setItem('records_version',V);}catch(e){}})();
+(function(){var V='v3.31.11';try{var s=localStorage.getItem('records_version');if(s&&s!==V){localStorage.setItem('records_version',V);location.replace(location.pathname+'?v='+V+'&t='+Date.now());return;}localStorage.setItem('records_version',V);}catch(e){}})();
 </script>
 <script>
 // padStart polyfill: 古いLINE内WebViewで String.padStart 未対応だとカレンダー描画が例外で落ちる対策
@@ -281,7 +281,7 @@ button:focus-visible,[role="button"]:focus-visible{outline:3px solid #1d4ed8;out
   </div>
 </div>
 
-<script src="/common/common.js?v=v3.31.10"></script>
+<script src="/common/common.js?v=v3.31.11"></script>
 <script>
 SanroBoot.init({
   liffId: '2009608282-t5sF6Kl3',
@@ -426,7 +426,7 @@ function fmtDateWg(s) {
 
 function loadRcWeightGraph() {
   document.getElementById('rc-weight-content').innerHTML = '<div class="g-loading"></div>';
-  recordsRead('weight_data', {}, 'data').then(function(res) {
+  recordsRead('weight_data', {month:month}, 'data').then(function(res) {
     var data = (res && res.data) || [];
     data.sort(function(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
     rcWeightCache = data;
@@ -815,8 +815,8 @@ function loadCalendar(month) {
   return Promise.all([
     recordsRead('meals_api', {action:'getMonthly',month:month}),
     recordsRead('meals_api', {action:'getSummary',month:month}),
-    recordsRead('blood_pressure_data', {days:90}, 'history'),
-    recordsRead('weight_data', {}, 'data')
+    recordsRead('blood_pressure_data', {month:month}, 'history'),
+    recordsRead('weight_data', {month:month}, 'data')
   ]).then(function(results) {
     if (request !== calendarRequest) return;
     calMealData = results[0];calSummary = results[1];
@@ -980,7 +980,7 @@ function renderCalendar(month, selectedDate) {
     '<div class="rc-cal-legend">' +
       '<span><div class="rc-cal-dot" style="background:#16a34a;display:inline-block;width:10px;height:10px;border-radius:50%;"></div> 食事</span>' +
       '<span><div class="rc-cal-dot" style="background:#22c55e;display:inline-block;width:10px;height:10px;border-radius:50%;"></div> 体重</span>' +
-      '<span><div class="rc-cal-dot" style="background:#1976D2;display:inline-block;width:10px;height:10px;border-radius:50%;"></div> 血圧（直近90日）</span>' +
+      '<span><div class="rc-cal-dot" style="background:#1976D2;display:inline-block;width:10px;height:10px;border-radius:50%;"></div> 血圧（選択した月）</span>' +
       '<span style="color:#666;">▪ 未来</span>' +
     '</div>' +
     // 日タップ詳細

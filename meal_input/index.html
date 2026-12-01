@@ -18,7 +18,7 @@ try {
 if (window.__PHOTO_MODE) document.documentElement.className += ' photo-mode';
 // v3.18.0: LIFF 内ブラウザ強キャッシュ対策 - バージョン違いで強制リロード
 (function() {
-  var CURRENT_VERSION = 'v3.31.10';
+  var CURRENT_VERSION = 'v3.31.11';
   window.__APP_BUILD = CURRENT_VERSION;  // build表示用（版マーカーと同一の単一定数）
   // 古い sig キャッシュも強制削除 (くまさんFB対応)
   try {
@@ -1404,25 +1404,54 @@ $("hm-btn-edit").addEventListener('click', function() {
   openHomeMealEdit(it);
 });
 
+
+// One pending intent in RAM only. No food contents are persisted in browser storage.
+function createManualSaveFlow() {
+  var active=null;
+  return function(url,body) {
+    if(active) return Promise.reject(new Error('save_in_progress'));
+    var uuid=crypto.randomUUID ? crypto.randomUUID() : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g,function(c){return (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16);});
+    var frozen=JSON.parse(JSON.stringify(body));frozen.requestId='ms1:'+Date.now()+':'+uuid;
+    var controls=Array.prototype.map.call(document.querySelectorAll('input,select,textarea,button'),function(el){var prior=el.disabled;el.disabled=true;return {el:el,disabled:prior};});
+    var box=document.createElement('div');box.setAttribute('role','status');box.setAttribute('aria-live','polite');box.id='manual-save-status';
+    box.style.cssText='position:fixed;bottom:20px;left:5%;width:90%;box-sizing:border-box;background:#fff8e7;border:2px solid #9a4d13;padding:20px;border-radius:12px;z-index:11000;font-size:18px;color:#422006';
+    var label=document.createElement('div'),retry=document.createElement('button');box.appendChild(label);box.appendChild(retry);retry.textContent='同じ記録の保存結果を確認';retry.style.cssText='margin-top:12px;padding:12px;font-size:18px;width:100%';var view=document.createElement('a');view.href=url.indexOf('page=home_meals_add')>=0?'https://liff.line.me/2009608282-1EPIatV3':'https://liff.line.me/2009608282-t5sF6Kl3';view.textContent=url.indexOf('page=home_meals_add')>=0?'設定の自炊メニューを開いて確認':'記録一覧を開いて確認';view.style.cssText='display:block;margin-top:12px;padding:10px;color:#78350f;text-decoration:underline';view.hidden=true;box.appendChild(view);document.body.appendChild(box);
+    return new Promise(function(resolve) {
+      active={body:frozen};
+      function finish(data) { controls.forEach(function(c){if(c.el.isConnected!==false)c.el.disabled=c.disabled;});box.remove();active=null;resolve(data); }
+      function attempt() {
+        retry.hidden=true;retry.disabled=true;label.textContent='保存中… 入力内容を保持しています。';
+        var controller=new AbortController(),timer;
+        var deadline=new Promise(function(_,reject){timer=setTimeout(function(){controller.abort();reject(new Error('timeout'));},45000);});
+        var send=fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(frozen),redirect:'follow',signal:controller.signal}).then(function(r){if(!r.ok)throw new Error('http');return r.json();});
+        Promise.race([send,deadline]).then(function(data){
+          if(data && data.ok===true) {finish(data);return;}
+          var err=data && data.error;
+          if(['save_unconfirmed','busy'].indexOf(err)>=0 || !err) throw new Error('unknown');
+          if(['request_expired','request_conflict'].indexOf(err)>=0){view.hidden=false;label.textContent='保存結果を確定できません。記録一覧で確認してください。同じ内容を新しく保存し直さないでください。';return;}
+          finish(data);
+        }).catch(function(){view.hidden=false;label.textContent='保存結果を確認できません。入力は保持しています。画面を閉じず、下のボタンで同じ記録を確認してください。';retry.hidden=false;retry.disabled=false;}).finally(function(){clearTimeout(timer);});
+      }
+      retry.addEventListener('click',attempt);attempt();
+    });
+  };
+}
+
+var manualSaveFlow=createManualSaveFlow();
 function recordFromHomeMeal(item, multiplier) {
-  if (state.saving) return; state.saving = true; showSearching(); $("searching-bar").textContent = "保存中…";
-  fetch(APP.deployUrl + "?page=home_meals_record", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=UTF-8" },
-    body: JSON.stringify({
+  if (state.saving) return; state.saving = true; 
+  manualSaveFlow(APP.deployUrl + "?page=home_meals_record", {
       userId: APP.userId, sig: APP.sig,
       homeMealId: item.homeMealId,
       mealType: APP.mealType || 'lunch', recordDate: selectedRecordDate(),
       amount: multiplier || 1,
-    }),
-    redirect: "follow",
-  }).then(function(r){return r.json();}).then(function(data) {
+    }).then(function(data){return data;}).then(function(data) {
     if (data && data.ok) {
-      showToast("✅ 記録しました " + (data.label || '') + ' ' + (data.kcal || '?') + 'kcal', "success");
+      showToast(data.duplicate ? "✅ 保存済みを確認しました" : "✅ 記録しました " + (data.label || '') + ' ' + (data.kcal || '?') + 'kcal', "success");
       loadTodayMeals();
       showTodayMeals();
       loadFrequent();
-      addToRecorded({ label: data.label, kcal: data.kcal, recordId: data.recordId });
+      if(!data.duplicate) addToRecorded({ label: data.label, kcal: data.kcal, recordId: data.recordId });
     } else {
       showToast("⚠ 記録失敗: " + (data && data.error ? data.error : 'unknown'), "error");
     }
@@ -1485,12 +1514,7 @@ $("hm-edit-save").addEventListener('click', function() {
   var body = { userId: APP.userId, sig: APP.sig, label: label, kcal: kcal, unit: unit, amount: amount, memo: memo, mealTypeDefault: mt };
   if (isEditing) body.homeMealId = existingId;
   var page = isEditing ? "home_meals_update" : "home_meals_add";
-  fetch(APP.deployUrl + "?page=" + page, {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=UTF-8" },
-    body: JSON.stringify(body),
-    redirect: "follow",
-  }).then(function(r){return r.json();}).then(function(data) {
+  (isEditing ? fetch(APP.deployUrl + "?page=" + page, {method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(body)}).then(function(r){return r.json();}) : manualSaveFlow(APP.deployUrl + "?page=" + page, body)).then(function(data) {
     saveBtn.disabled = false; saveBtn.textContent = origText;
     if (data && data.ok) {
       pendingHomeMealEdit = null;
@@ -1533,26 +1557,21 @@ $("hm-edit-delete").addEventListener('click', function() {
 });
 
 function recordFromFrequent(item, multiplier) {
-  if (state.saving) return; state.saving = true; showSearching(); $("searching-bar").textContent = "保存中…";
-  fetch(APP.deployUrl + "?page=meal_record_from_frequent", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=UTF-8" },
-    body: JSON.stringify({
+  if (state.saving) return; state.saving = true; 
+  manualSaveFlow(APP.deployUrl + "?page=meal_record_from_frequent", {
       userId: APP.userId, sig: APP.sig,
       key: item.key,
       mealType: APP.mealType || 'lunch', recordDate: selectedRecordDate(),
       amount: multiplier || 1,
-    }),
-    redirect: "follow",
-  }).then(function(r){return r.json();}).then(function(data) {
+    }).then(function(data){return data;}).then(function(data) {
     if (data && data.ok) {
-      showToast("✅ 記録しました " + (data.label || '') + ' ' + (data.kcal || '?') + 'kcal', "success");
+      showToast(data.duplicate ? "✅ 保存済みを確認しました" : "✅ 記録しました " + (data.label || '') + ' ' + (data.kcal || '?') + 'kcal', "success");
       // 当日一覧 + よく使うもの を再取得
       loadTodayMeals();
       showTodayMeals();
       loadFrequent();
       // recorded バーにも追加
-      addToRecorded({ label: data.label, kcal: data.kcal, recordId: data.recordId });
+      if(!data.duplicate) addToRecorded({ label: data.label, kcal: data.kcal, recordId: data.recordId });
     } else {
       showToast("⚠ 記録失敗: " + (data && data.error ? data.error : 'unknown'), "error");
     }
@@ -1905,7 +1924,7 @@ $("amount-close").addEventListener("click", function() {
 function saveRecord(c, size, kcal, sizeRow, amountInfo) {
   if (state.saving) return;
   state.saving = true;
-  showSearching(); $("searching-bar").textContent = "保存中…";
+  
   $("amount-modal").classList.add("hidden");
   state.processing = false;
   Array.prototype.forEach.call(document.querySelectorAll(".result-item"), function(el) {
@@ -1916,21 +1935,10 @@ function saveRecord(c, size, kcal, sizeRow, amountInfo) {
     userId: APP.userId, sig: APP.sig, mealType: APP.mealType, recordDate: selectedRecordDate(),
     candidate: c, size: size, kcal: kcal, sizeRow: sizeRow, amountInfo: amountInfo,
   };
-  fetch(APP.deployUrl + "?page=meal_input_save", {
-    method: "POST",
-    headers: { "Content-Type": "text/plain;charset=UTF-8" },
-    body: JSON.stringify(body),
-    redirect: "follow",
-  }).then(function(r){
-    return r.text().then(function(txt) {
-      var data = null;
-      try { data = JSON.parse(txt); } catch (e) {
-        showToast("⚠ レスポンス解析失敗", "error");
-        return;
-      }
+  manualSaveFlow(APP.deployUrl + "?page=meal_input_save", body).then(function(data) {
       if (data && data.ok) {
-        showToast("✅ 記録しました " + (data.label || "") + " " + (data.kcal || "?") + "kcal", "success");
-        addToRecorded(data);
+        showToast(data.duplicate ? "✅ 保存済みを確認しました" : "✅ 記録しました " + (data.label || "") + " " + (data.kcal || "?") + "kcal", "success");
+        if(!data.duplicate) addToRecorded(data);
         $("q").value = "";
         renderResults([]);
         // v3.15.4: 記録後に当日一覧を再取得・再表示
@@ -1939,7 +1947,6 @@ function saveRecord(c, size, kcal, sizeRow, amountInfo) {
       } else {
         showToast("⚠ 記録失敗: " + (data && data.error ? data.error : "unknown"), "error");
       }
-    });
   }).catch(function(err) {
     showToast("⚠ 通信失敗", "error");
   }).finally(function() { state.saving = false; hideSearching(); });

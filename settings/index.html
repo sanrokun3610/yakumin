@@ -17,7 +17,7 @@
 <script>
 // LIFF内ブラウザ強キャッシュ対策（weight/records と同方式）: バージョン違いで強制リロード。
 // 旧「設定→再登録フォームへ即転送」版がキャッシュに残るのを防ぐため導入（設定だけ未導入だった）。
-(function(){var V='v3.31.10';try{var s=localStorage.getItem('settings_version');if(s&&s!==V){localStorage.setItem('settings_version',V);var next=new URL(location.href);next.searchParams.set('v',V);next.searchParams.set('t',String(Date.now()));location.replace(next.href);return;}localStorage.setItem('settings_version',V);}catch(e){}})();
+(function(){var V='v3.31.11';try{var s=localStorage.getItem('settings_version');if(s&&s!==V){localStorage.setItem('settings_version',V);var next=new URL(location.href);next.searchParams.set('v',V);next.searchParams.set('t',String(Date.now()));location.replace(next.href);return;}localStorage.setItem('settings_version',V);}catch(e){}})();
 </script>
 <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <link rel="stylesheet" href="/common/common.css?v=loadui2">
@@ -235,7 +235,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #92
     <button type="button" class="sanro-btn secondary hidden" id="feedback-more">過去の修正を見る</button>
   </section>
 
-  <p id="sanro-app-version" style="font-size:12px;color:#76563d;margin:16px 0 0">アプリバージョン 3.31.10</p>
+  <p id="sanro-app-version" style="font-size:12px;color:#76563d;margin:16px 0 0">アプリバージョン 3.31.11</p>
   <!-- v3.17.9 くまさんFB: 「完了してLINEに戻る」廃止 → ヘッダー左上の共通 ← 戻るに統一 -->
 </div>
 
@@ -327,7 +327,7 @@ button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #92
 .hidden{display:none !important}
 </style>
 
-<script src="/common/common.js?v=v3.31.10"></script>
+<script src="/common/common.js?v=v3.31.11"></script>
 <script>
 SanroBoot.init({
   liffId: '2009608282-1EPIatV3',
@@ -590,6 +590,7 @@ document.getElementById('btn-save-meal').addEventListener('click', function() {
 //   - HOME_MEAL_MASTER_PLAN.md Section 3 の設計準拠
 // ====================================================================
 var HM_MAX = 20;
+var hmSaving = false;
 var hmEditingId = null; // null=新規, 'hm_xxx'=編集
 var hmSelectedMealType = ''; // 食事区分chip 選択値
 
@@ -654,6 +655,7 @@ function hmRender(items) {
 }
 
 function hmOpenAdd() {
+  if(hmSaving) return;
   hmEditingId = null;
   hmSelectedMealType = '';
   document.getElementById('hm-edit-mode-label').textContent = '新規登録';
@@ -669,6 +671,7 @@ function hmOpenAdd() {
 }
 
 function hmOpenEdit(item) {
+  if(hmSaving) return;
   hmEditingId = item.homeMealId;
   hmSelectedMealType = String(item.mealTypeDefault || '');
   document.getElementById('hm-edit-mode-label').textContent = '編集';
@@ -684,6 +687,7 @@ function hmOpenEdit(item) {
 }
 
 function hmCloseEdit() {
+  if(hmSaving) return;
   document.getElementById('hm-edit-modal').classList.add('hidden');
   hmEditingId = null;
 }
@@ -695,6 +699,7 @@ function hmUpdateMtChips(selected) {
 }
 
 function hmSave() {
+  if(hmSaving) return;
   var label  = document.getElementById('hm-edit-label').value.trim();
   var kcalS  = document.getElementById('hm-edit-kcal').value.trim();
   var amtS   = document.getElementById('hm-edit-amount').value.trim();
@@ -719,9 +724,14 @@ function hmSave() {
     page = 'home_meals_add';
   }
 
-  SanroBoot.apiPost(page, body).then(function(data) {
+  var editingId=hmEditingId;hmSaving=true;
+  var btn=document.getElementById('hm-edit-save'), prior=btn.textContent;btn.textContent='保存中…';
+  var app=SanroBoot.getApp();
+  var send=editingId ? SanroBoot.apiPost(page,body) : SanroManualSave(app.deployUrl+'?page='+page,Object.assign({userId:app.userId,sig:app.sig},body));
+  send.then(function(data) {
+    hmSaving=false;
     if (data && data.ok) {
-      SanroBoot.toast(hmEditingId ? '✅ 保存しました' : '✅ 登録しました', 'success');
+      SanroBoot.toast(editingId ? '✅ 保存しました' : '✅ 登録しました', 'success');
       hmCloseEdit();
       hmLoad();
     } else {
@@ -729,10 +739,11 @@ function hmSave() {
     }
   }).catch(function(err) {
     SanroBoot.toast('通信失敗: ' + (err && err.message ? err.message : err), 'error');
-  });
+  }).finally(function(){hmSaving=false;btn.textContent=prior;});
 }
 
 function hmDelete(homeMealId) {
+  if(hmSaving) return;
   SanroBoot.apiPost('home_meals_delete', { homeMealId: homeMealId }).then(function(data) {
     if (data && data.ok) {
       SanroBoot.toast('✅ 削除しました', 'success');
